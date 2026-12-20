@@ -15,7 +15,46 @@ type ProjectItem = {
     mobileUrl?: string;
     liveUrl?: string;
     image?: string;
+    sourceUrl?: string;
 };
+
+const fallbackProjects: ProjectItem[] = [
+    {
+        title: "Distributed Publish/Subscribe Messaging System",
+        description: "A university project demonstrating durable topic-based messaging, live updates, and offline catch-up.",
+        technologies: ["FastAPI", "PostgreSQL", "RabbitMQ", "Redis", "Next.js"],
+        sourceUrl: "https://github.com/abdojat/MessagingSystem",
+    },
+    {
+        title: "Compiler Assignment Project",
+        description: "A compiler pipeline from lexical and semantic analysis through intermediate representation and machine-code lowering.",
+        technologies: ["C++17", "Flex", "Bison"],
+        sourceUrl: "https://github.com/abdojat/my-compiler",
+    },
+    {
+        title: "Distributed HTTP Aggregator",
+        description: "An asynchronous HTTP client that combines worker responses in a predictable order and preserves successful results when another worker fails.",
+        technologies: ["Java 21", "Maven", "Jetty"],
+        sourceUrl: "https://github.com/abdojat/distributed-http-aggregator",
+    },
+];
+
+const isProjectItem = (value: unknown): value is ProjectItem => {
+    if (!value || typeof value !== "object") return false;
+    const project = value as Record<string, unknown>;
+    return typeof project.title === "string"
+        && typeof project.description === "string"
+        && Array.isArray(project.technologies)
+        && project.technologies.every((tech: unknown) => typeof tech === "string")
+        && ["frontendUrl", "backendUrl", "mobileUrl", "liveUrl", "image"].every(
+            (key) => project[key] == null || typeof project[key] === "string",
+        );
+};
+
+type ProjectsState =
+    | { status: "loading" }
+    | { status: "loaded"; projects: ProjectItem[] }
+    | { status: "fallback" };
 
 // Custom Tooltip Component
 const Tooltip: React.FC<{ children: React.ReactNode; content: string; position?: 'top' | 'bottom' }> = ({ 
@@ -52,23 +91,29 @@ const Tooltip: React.FC<{ children: React.ReactNode; content: string; position?:
 };
 
 const Projects = () => {
-    const [projects, setProjects] = useState<ProjectItem[]>([]);
-    const [isLoading, setIsLoading] = useState<boolean>(true);
+    const [state, setState] = useState<ProjectsState>({ status: "loading" });
+    const projects = state.status === "loaded" ? state.projects
+        : state.status === "fallback" ? fallbackProjects : [];
 
     useEffect(() => {
+        const controller = new AbortController();
         const fetchProjects = async () => {
             try {
-                const res = await api.get("/portfolio");
-                const items: ProjectItem[] = res?.data?.data?.projects?.items || [];
-                setProjects(items);
-            } catch (err) {
-                console.error("Failed to load projects", err);
-                setProjects([]);
-            } finally {
-                setIsLoading(false);
+                const res = await api.get("/portfolio", { signal: controller.signal });
+                if (controller.signal.aborted) return;
+
+                const items: unknown = res?.data?.data?.projects?.items;
+                if (res?.data?.success === false || !Array.isArray(items) || !items.every(isProjectItem)) {
+                    setState({ status: "fallback" });
+                    return;
+                }
+                setState({ status: "loaded", projects: items });
+            } catch {
+                if (!controller.signal.aborted) setState({ status: "fallback" });
             }
         };
         fetchProjects();
+        return () => controller.abort();
     }, []);
 
     return (
@@ -87,10 +132,15 @@ const Projects = () => {
 
                     {/* Projects grid */}
                     <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
-                        {isLoading && (
-                            <div className="col-span-full text-center text-muted-foreground">Loading projects...</div>
+                        {state.status === "loading" && (
+                            <div role="status" className="col-span-full text-center text-muted-foreground">Loading projects...</div>
                         )}
-                        {!isLoading && projects.length === 0 && (
+                        {state.status === "fallback" && (
+                            <p role="status" className="col-span-full text-center text-muted-foreground">
+                                Showing selected projects while the full portfolio is unavailable.
+                            </p>
+                        )}
+                        {state.status === "loaded" && projects.length === 0 && (
                             <div className="col-span-full text-center text-muted-foreground">No projects available.</div>
                         )}
                         {projects.map((project, index) => (
@@ -143,6 +193,18 @@ const Projects = () => {
 
                                     {/* Action buttons */}
                                     <div className="flex gap-2 pt-2">
+                                        {state.status === "fallback" && project.sourceUrl && (
+                                            <a
+                                                href={project.sourceUrl}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                aria-label={`View source for ${project.title}`}
+                                                className="inline-flex h-9 items-center gap-2 rounded-md border border-border px-3 text-sm font-medium hover:bg-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                            >
+                                                <Github className="w-4 h-4" />
+                                                View Source
+                                            </a>
+                                        )}
                                         {project.liveUrl && (
                                             <Tooltip content="Visit live demo" position="top">
                                                 <Button
